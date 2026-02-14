@@ -1,6 +1,27 @@
 import "./App.css";
 import { useEffect, useMemo, useState } from "react";
 
+const STORAGE_KEYS = {
+  form: "you-get-paid.form",
+  chart: "you-get-paid.chart",
+  theme: "theme-mode"
+};
+
+function readJSONStorage(key, fallbackValue) {
+  if (typeof window === "undefined") {
+    return fallbackValue;
+  }
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) {
+      return fallbackValue;
+    }
+    return JSON.parse(raw);
+  } catch {
+    return fallbackValue;
+  }
+}
+
 function getTodayDateInputValue() {
   const now = new Date();
   const year = now.getFullYear();
@@ -139,25 +160,61 @@ function formatBarValue(value) {
 
 export default function App() {
   const todayValue = useMemo(() => getTodayDateInputValue(), []);
-  const [amountInput, setAmountInput] = useState("33.70");
-  const [impressionsInput, setImpressionsInput] = useState("834.8");
-  const [twitterNameInput, setTwitterNameInput] = useState("elonmusk");
-  const [paymentDateInput, setPaymentDateInput] = useState(todayValue);
+  const initialForm = useMemo(() => {
+    const cached = readJSONStorage(STORAGE_KEYS.form, null);
+    return {
+      amountInput: typeof cached?.amountInput === "string" ? cached.amountInput : "33.70",
+      impressionsInput:
+        typeof cached?.impressionsInput === "string" ? cached.impressionsInput : "834.8",
+      twitterNameInput:
+        typeof cached?.twitterNameInput === "string" ? cached.twitterNameInput : "elonmusk",
+      paymentDateInput:
+        typeof cached?.paymentDateInput === "string" ? cached.paymentDateInput : todayValue
+    };
+  }, [todayValue]);
+  const [amountInput, setAmountInput] = useState(initialForm.amountInput);
+  const [impressionsInput, setImpressionsInput] = useState(initialForm.impressionsInput);
+  const [twitterNameInput, setTwitterNameInput] = useState(initialForm.twitterNameInput);
+  const [paymentDateInput, setPaymentDateInput] = useState(initialForm.paymentDateInput);
   const [theme, setTheme] = useState(() => {
     if (typeof window === "undefined") {
       return "light";
     }
-    const stored = window.localStorage.getItem("theme-mode");
+    const stored = window.localStorage.getItem(STORAGE_KEYS.theme);
     if (stored === "dark" || stored === "light") {
       return stored;
     }
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
   const [paidHours] = useState(() => Math.floor(Math.random() * 14) + 10);
-  const chartLabels = useMemo(() => getChartLabelsFromPaymentDate(paymentDateInput), [paymentDateInput]);
+  const chartLabels = useMemo(
+    () => getChartLabelsFromPaymentDate(paymentDateInput),
+    [paymentDateInput]
+  );
+  const currentChartSignature = `${impressionsInput}::${paymentDateInput}`;
+  const cachedChart = useMemo(() => readJSONStorage(STORAGE_KEYS.chart, null), []);
   const [chartData, setChartData] = useState(() => {
-    const initialTotal = Number.parseFloat("834.8");
-    return createBars(initialTotal, getChartLabelsFromPaymentDate(todayValue));
+    if (
+      cachedChart &&
+      cachedChart.signature === currentChartSignature &&
+      Array.isArray(cachedChart.chartData) &&
+      cachedChart.chartData.length === 14
+    ) {
+      return cachedChart.chartData;
+    }
+    const initialTotal = Number.parseFloat(initialForm.impressionsInput);
+    return createBars(initialTotal, getChartLabelsFromPaymentDate(initialForm.paymentDateInput));
+  });
+  const [chartSignature, setChartSignature] = useState(() => {
+    if (
+      cachedChart &&
+      typeof cachedChart.signature === "string" &&
+      cachedChart.signature === currentChartSignature &&
+      Array.isArray(cachedChart.chartData)
+    ) {
+      return cachedChart.signature;
+    }
+    return "";
   });
   const profileUrl = "https://x.com/shengxj1";
   const replyTargetName = twitterNameInput.trim().replace(/^@+/, "") || "shengxj1";
@@ -175,14 +232,46 @@ export default function App() {
   }, [chartData]);
 
   useEffect(() => {
+    if (chartSignature === currentChartSignature) {
+      return undefined;
+    }
     const timer = setTimeout(() => {
       const parsed = Number.parseFloat(impressionsInput);
       const nextTotal = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
       setChartData(createBars(nextTotal, chartLabels));
+      setChartSignature(currentChartSignature);
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [impressionsInput, chartLabels]);
+  }, [impressionsInput, chartLabels, chartSignature, currentChartSignature]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.localStorage.setItem(
+      STORAGE_KEYS.form,
+      JSON.stringify({
+        amountInput,
+        impressionsInput,
+        twitterNameInput,
+        paymentDateInput
+      })
+    );
+  }, [amountInput, impressionsInput, twitterNameInput, paymentDateInput]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.localStorage.setItem(
+      STORAGE_KEYS.chart,
+      JSON.stringify({
+        signature: chartSignature || currentChartSignature,
+        chartData
+      })
+    );
+  }, [chartData, chartSignature, currentChartSignature]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -514,8 +603,8 @@ export default function App() {
                 <span></span>
               </div>
               <div className="bars">
-                {chartData.map((item) => (
-                  <div className="bar-item" key={item.label}>
+                {chartData.map((item, index) => (
+                  <div className="bar-item" key={`${item.label}-${index}`}>
                     <div
                       className="bar"
                       title={`${item.label}: ${formatBarValue(item.value)}`}
